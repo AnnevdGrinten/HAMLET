@@ -14,13 +14,13 @@ rule all:
 rule tmpdir:
     output:
         temporary(directory("snv-indel-tmp")),
-    container:
-        containers["vardict"]
     log:
         "log/tmpdir.txt",
+    container:
+        containers["vardict"]
     shell:
         """
-        mkdir -p {output} 2> {log}
+        mkdir -p {output} 2>{log}
         """
 
 
@@ -43,8 +43,8 @@ rule call_regions:
         containers["bedtools-2.27-grep-2.14-gawk-5.0-python-3.7"]
     shell:
         """
-        bash {input.src} {input.fasta} {input.gtf} 2> {log} |
-        python {input.sort_bed} > {output.bed} 2>> {log}
+        bash {input.src} {input.fasta} {input.gtf} 2>{log} \
+            | python {input.sort_bed} >{output.bed} 2>>{log}
         """
 
 
@@ -65,8 +65,8 @@ rule id_mapping:
         python3 {input.src} \
             {input.gtf} \
             --inclusion-criteria {input.inclusion_criteria} \
-            > {output.txt} \
-            2> {log}
+            >{output.txt} \
+            2>{log}
         """
 
 
@@ -79,6 +79,13 @@ rule STAR:
     output:
         bam="{sample}/snv-indels/{sample}.bam",
         gene_count="{sample}/snv-indels/{sample}.ReadsPerGene.out.tab",
+    log:
+        main="{sample}/snv-indels/Log.out",
+        progress="{sample}/snv-indels/Log.progress.out",
+        final="{sample}/snv-indels/Log.final.out",
+    container:
+        containers["star"]
+    threads: 8
     params:
         rg_sample=lambda wildcards: wildcards.sample,
         chim_segment=20,
@@ -86,13 +93,6 @@ rule STAR:
         alignInsertionFlush="Right",
         twopassMode="Basic",
         outBAMsortingBinsN=100,
-    log:
-        main="{sample}/snv-indels/Log.out",
-        progress="{sample}/snv-indels/Log.progress.out",
-        final="{sample}/snv-indels/Log.final.out",
-    threads: 8
-    container:
-        containers["star"]
     shell:
         """
         STAR \
@@ -136,7 +136,7 @@ rule index_bamfile:
         containers["varscan-2.4.2-samtools-1.3.1-tabix-0.2.6-grep-2.14"]
     shell:
         """
-        samtools index {input.bam} 2> {log}
+        samtools index {input.bam} 2>{log}
         """
 
 
@@ -152,11 +152,11 @@ rule genome_txt:
     shell:
         """
         cat {input.ref_dict} \
-        | grep -P "@SQ\\tSN:" \
-        | sed 's/@SQ\\tSN://' \
-        | sed 's/\\tLN:/\\t/' \
-        | cut -f1,2 \
-        > {output.genome} 2> {log}
+            | grep -P "@SQ\\tSN:" \
+            | sed 's/@SQ\\tSN://' \
+            | sed 's/\\tLN:/\\t/' \
+            | cut -f1,2 \
+                >{output.genome} 2>{log}
         """
 
 
@@ -173,10 +173,10 @@ rule exon_cov_ref:
     shell:
         """
         cat {input.ref_refflat} \
-         | grep -vP "chr.*(alt|random|fix)\t" \
-         | awk \'{{ split($10, starts, ","); split($11, ends, ","); for (i=1; i < length(starts); i++) {{ print $3"\\t"starts[i]"\\t"ends[i]"\\t"gensub(/(\.[0-9]+)/,"", "g", $2)"\\t"i"\\t"$4 }} }}\' \
-         | bedtools sort -faidx {input.ref_fai} \
-         > {output.bed} 2> {log}
+            | grep -vP "chr.*(alt|random|fix)\t" \
+            | awk \'{{ split($10, starts, ","); split($11, ends, ","); for (i=1; i < length(starts); i++) {{ print $3"\\t"starts[i]"\\t"ends[i]"\\t"gensub(/(\.[0-9]+)/,"", "g", $2)"\\t"i"\\t"$4 }} }}\' \
+            | bedtools sort -faidx {input.ref_fai} \
+                >{output.bed} 2>{log}
         """
 
 
@@ -201,10 +201,10 @@ rule exon_cov:
             -sorted \
             -g {input.genome} \
             -a {input.bed} \
-            -b {input.bam} 2> {log} \
-        | cut -f1,2,3,4,5,8,7 \
-        | python {input.scr} \
-            --id-mapping {input.idm} - {output.json} 2> {log}
+            -b {input.bam} 2>{log} \
+            | cut -f1,2,3,4,5,8,7 \
+            | python {input.scr} \
+                --id-mapping {input.idm} - {output.json} 2>{log}
         """
 
 
@@ -217,6 +217,14 @@ rule vardict:
         tmp=rules.tmpdir.output,
     output:
         vcf="{sample}/snv-indels/{sample}.raw.vcf.gz",
+    log:
+        vardict="log/vardict.{sample}.txt",
+        strandbias="log/strandbias.{sample}.txt",
+        var2vcf="log/var2vcf.{sample}.txt",
+        gzip="log/gzip.{sample}.txt",
+    container:
+        containers["vardict"]
+    threads: 8
     params:
         min_af=config.get("variant_allele_frequency", 0.05),
         bed_chrom=1,
@@ -225,14 +233,6 @@ rule vardict:
         bed_gene=4,
         min_sv_len=10_000_000,
         min_variant_depth=config.get("min_variant_depth", 2),
-    log:
-        vardict="log/vardict.{sample}.txt",
-        strandbias="log/strandbias.{sample}.txt",
-        var2vcf="log/var2vcf.{sample}.txt",
-        gzip="log/gzip.{sample}.txt",
-    threads: 8
-    container:
-        containers["vardict"]
     shell:
         """
         export TMPDIR={input.tmp}
@@ -249,13 +249,10 @@ rule vardict:
             -L {params.min_sv_len} \
             -r {params.min_variant_depth} \
             -th {threads} \
-            {input.bed} 2> {log.vardict} \
-            |
-        teststrandbias.R 2> {log.strandbias} \
-            |
-        var2vcf_valid.pl -A 2> {log.var2vcf} \
-            |
-        gzip > {output.vcf} 2> {log.gzip}
+            {input.bed} 2>{log.vardict} \
+            | teststrandbias.R 2>{log.strandbias} \
+            | var2vcf_valid.pl -A 2>{log.var2vcf} \
+            | gzip >{output.vcf} 2>{log.gzip}
         """
 
 
@@ -267,17 +264,17 @@ rule picard_metrics:
         ref_dict=config["genome_dict"],
         ref_rrna=config["rrna_refflat"],
         annot=config["annotation_refflat"],
-    params:
-        strand=get_strand_picard,
     output:
         alignment="{sample}/snv-indels/{sample}.alignment_summary_metrics",
         rna_seq="{sample}/snv-indels/{sample}.rna_metrics",
         insert_size="{sample}/snv-indels/{sample}.insert_size_metrics",
     log:
         "log/picard_metrics.{sample}.txt",
-    threads: 1
     container:
         containers["picard"]
+    threads: 1
+    params:
+        strand=get_strand_picard,
     shell:
         """
         picard -Xmx4G CollectMultipleMetrics \
@@ -293,8 +290,7 @@ rule picard_metrics:
             EXTRA_ARGUMENT="RnaSeqMetrics::STRAND_SPECIFICITY={params.strand}" \
             USE_JDK_DEFLATER=true \
             USE_JDK_INFLATER=true \
-            O={wildcards.sample}/snv-indels/{wildcards.sample} 2> {log}
-
+            O={wildcards.sample}/snv-indels/{wildcards.sample} 2>{log}
         """
 
 
@@ -304,30 +300,29 @@ rule VEP:
         vcf="{sample}/snv-indels/{sample}.raw.vcf.gz",
         genome_fasta=config["genome_fasta"],
         gtf=config["gtf"],
-    params:
-        vep_cache=config.get("vep_cache", ""),
     output:
         vep="{sample}/snv-indels/{sample}.vep.txt.gz",
         stats="{sample}/snv-indels/{sample}.vep_stats.txt",
     log:
         "log/VEP.{sample}.txt",
-    threads: 8
     container:
         containers["vep"]
+    threads: 8
+    params:
+        vep_cache=config.get("vep_cache", ""),
     shell:
         """
-
         # Run from the GTF file if the vep_cache is not defined
         if [ -z "{params.vep_cache}" ]; then
 
-          # Prepare the GTF file for use by VEP
-          gtf={wildcards.sample}/snv-indels/vep.gtf
-          grep -v "#" {input.gtf} | sort -k1,1 -k4,4n -k5,5n -t$'\t' | bgzip -c > ${{gtf}}.gz
-          tabix ${{gtf}}.gz
+            # Prepare the GTF file for use by VEP
+            gtf={wildcards.sample}/snv-indels/vep.gtf
+            grep -v "#" {input.gtf} | sort -k1,1 -k4,4n -k5,5n -t$'\t' | bgzip -c >${{gtf}}.gz
+            tabix ${{gtf}}.gz
 
-          flags="--gtf ${{gtf}}.gz"
+            flags="--gtf ${{gtf}}.gz"
         else
-          flags="--offline --dir {params.vep_cache}"
+            flags="--offline --dir {params.vep_cache}"
         fi
 
         vep \
@@ -349,8 +344,8 @@ rule VEP:
             --everything \
             --safe \
             --stats_file {output.stats} \
-            --output_file STDOUT | gzip > {output.vep} \
-            2> {log}
+            --output_file STDOUT | gzip >{output.vep} \
+            2>{log}
         """
 
 
@@ -362,16 +357,16 @@ rule filter_annoate_vep:
         annotation_criteria=config["annotation_criteria"],
         known_variants=config.get("known_variants", []),
         utils=workflow.source_path("scripts/utils.py"),
-    params:
-        population="gnomade",
-        max_pop_af=0.01,
     output:
         annotated="{sample}/snv-indels/{sample}.vep.annotated.txt.gz",
     log:
         "log/filter_annotate_vep.{sample}.txt",
-    threads: 1
     container:
         containers["mutalyzer"]
+    threads: 1
+    params:
+        population="gnomade",
+        max_pop_af=0.01,
     shell:
         """
         set -e
@@ -384,7 +379,7 @@ rule filter_annoate_vep:
             --known-variants {input.known_variants} \
             --population {params.population} \
             --frequency {params.max_pop_af} 2>>{log} \
-            | gzip > {output.annotated} 2>> {log}
+            | gzip >{output.annotated} 2>>{log}
         """
 
 
@@ -414,7 +409,7 @@ rule json_output:
             --insert_stats_path {input.insert_stats} \
             --exon_cov_stats_path {input.exon_cov_stats} \
             --sample {wildcards.sample} \
-            --vep_stats_path {input.vep_stats} > {output} 2> {log}
+            --vep_stats_path {input.vep_stats} >{output} 2>{log}
         """
 
 
@@ -422,9 +417,6 @@ rule multiqc:
     input:
         stats=module_output.multiqc_files,
         config=workflow.source_path("../../cfg/multiqc.yml"),
-    params:
-        depth=2,
-        modules=multiqc_modules(),
     output:
         html="multiqc_snv_indels.html",
         folder=directory("multiqc_snv_indels_data"),
@@ -434,22 +426,25 @@ rule multiqc:
         "log/snv_indels.multiqc.txt",
     container:
         containers["multiqc"]
+    params:
+        depth=2,
+        modules=multiqc_modules(),
     shell:
         """
         rm -f {output.filelist}
 
         for fname in {input.stats}; do
-            echo $fname >> {output.filelist}
+            echo $fname >>{output.filelist}
         done
 
         multiqc \
-        --force \
-        --dirs \
-        --dirs-depth {params.depth} \
-        --fullnames \
-        --fn_as_s_name \
-        --file-list {output.filelist} \
-        --config {input.config} \
-        {params.modules} \
-        --filename {output.html} 2> {log}
+            --force \
+            --dirs \
+            --dirs-depth {params.depth} \
+            --fullnames \
+            --fn_as_s_name \
+            --file-list {output.filelist} \
+            --config {input.config} \
+            {params.modules} \
+            --filename {output.html} 2>{log}
         """

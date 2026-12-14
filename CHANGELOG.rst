@@ -8,9 +8,19 @@ Changelog
 .. that users understand how the changes affect the new version.
 
 **********
-v2.5.2-dev
+v2.5.3-dev
 **********
 
+* Fix a typo in the default configuration where the rare RARA fusion partner
+  STAT3 was written as STAT3B. Note that the impact should be minimal since all
+  fusions with RARA are reported when using the default configuration.
+
+******
+v2.5.2
+******
+
+* **Important: Please rebuild the HAMLET-data folder when updating to v2.5.2**
+* Update variant annotation and inclusion criteria
 
 ******
 v2.5.1
